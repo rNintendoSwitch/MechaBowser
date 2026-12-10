@@ -308,6 +308,47 @@ class ExtraLife(commands.Cog):
         except discord.HTTPException as e:
             logging.error(f'[ExtraLife] Unable to rename stats channel {channel_id}: {e}')
 
+    @tasks.loop(minutes=5)
+    async def stats_channels(self):
+        try:
+            participant_request = requests.get(self.PARTICIPANT_URL, timeout=8.0, headers=self.REQUEST_HEADERS)
+            participant_request.raise_for_status()
+            participant = participant_request.json()
+        except Exception as e:
+            logging.error(f'[ExtraLife] Unable to fetch donation totals: {e}')
+            return
+
+        raised = participant.get('sumDonations', 0)
+        goal = participant.get('fundraisingGoal', 0)
+        lifetime = self.LIFETIME_BEFORE_YEAR + raised
+
+        await self._rename_channel(
+            self.YEAR_STATS_CHANNEL, f'{self.YEAR} Goal: {self._dollars(raised)} / {self._dollars(goal)}'
+        )
+        if lifetime >= self.LIFETIME_GOAL:
+            lifetime_name = f'Lifetime: {self._dollars(lifetime)} 🎉'
+        else:
+            lifetime_name = f'Lifetime Goal: {self._dollars(lifetime)} / {self._dollars(self.LIFETIME_GOAL)}'
+        await self._rename_channel(self.LIFETIME_STATS_CHANNEL, lifetime_name)
+
+    @staticmethod
+    def _dollars(amount: float) -> str:
+        # Whole dollars, rounded down so we never show a goal as met before it is
+        return '${:,}'.format(int(amount))
+
+    async def _rename_channel(self, channel_id: int, name: str):
+        channel = self.guild.get_channel(channel_id)
+        if channel is None:
+            logging.error(f'[ExtraLife] Stats channel {channel_id} not found')
+            return
+        if channel.name == name:
+            return  # Skip unchanged names; renames are heavily rate limited
+
+        try:
+            await channel.edit(name=name, reason='Extra Life donation totals')
+        except discord.HTTPException as e:
+            logging.error(f'[ExtraLife] Unable to rename stats channel {channel_id}: {e}')
+
     async def cog_unload(self):
         self.donation_check.cancel()  # pylint: disable=no-member
         self.stats_channels.cancel()  # pylint: disable=no-member
